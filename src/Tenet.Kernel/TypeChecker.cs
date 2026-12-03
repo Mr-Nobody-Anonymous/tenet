@@ -30,8 +30,8 @@ public sealed class TypeChecker
     private long _unfolds;
 
     /// <summary>
-    /// Take the accelerated paths on the name alone, without checking the primitive's equations. Set while those
-    /// equations are themselves being checked, so a primitive cannot license itself.
+    /// Disable accelerated primitive shortcuts while validating a primitive's own equations or samples,
+    /// so a primitive cannot license itself.
     /// </summary>
     public bool SkipPrimitives { get; init; }
 
@@ -508,7 +508,7 @@ public sealed class TypeChecker
         if (e.Value is NatLiteral n)
         {
             CheckNatSize(n.Value.GetByteCount());
-            if (!SkipPrimitives && !Env.PrimitiveOk(Primitive.NatLiteralType))
+            if (!Env.PrimitiveOk(Primitive.NatLiteralType))
             {
                 throw new KernelException(
                     "a numeric literal needs Nat to be the inductive type it denotes, with constructors "
@@ -655,7 +655,7 @@ public sealed class TypeChecker
 
     private Expr? ReduceProjCore(Expr c, Name sname, int idx)
     {
-        if (c.IsStrLit)
+        if (c.IsStrLit && Env.PrimitiveOk(Primitive.StringLiteralType))
         {
             Rules.Hit(Rule.StringLitToCtor);
             Expr ctorForm = Inductive.StringLitToConstructor(Env, c);
@@ -973,7 +973,7 @@ public sealed class TypeChecker
     /// dispatching on the name alone lets an export declare <c>Nat.add</c> as something else and have the kernel
     /// compute addition anyway.
     /// </summary>
-    private bool Shortcut(Primitive p) => SkipPrimitives || Env.PrimitiveOk(p);
+    private bool Shortcut(Primitive p) => !SkipPrimitives && Env.PrimitiveOk(p);
 
     private Expr? ReduceNat(Expr e)
     {
@@ -1527,6 +1527,10 @@ public sealed class TypeChecker
 
     private LBool IsDefEqOffset(Expr t, Expr s)
     {
+        if ((t.IsNatLit || s.IsNatLit) && !Env.PrimitiveOk(Primitive.NatLiteralType))
+        {
+            return LBool.Undef;
+        }
         Rules.Hit(Rule.DefEqOffset);
         if (IsNatZero(t) && IsNatZero(s))
         {
@@ -1622,7 +1626,7 @@ public sealed class TypeChecker
 
     private LBool TryStringLitExpansionCore(Expr t, Expr s)
     {
-        if (t.IsStrLit && s is AppExpr sa && sa.Fn is ConstExpr { Levels.Length: 0 } c && c.Name.Equals(Env.StringLiteralConstructor))
+        if (t.IsStrLit && Env.PrimitiveOk(Primitive.StringLiteralType) && s is AppExpr sa && sa.Fn is ConstExpr { Levels.Length: 0 } c && c.Name.Equals(Env.StringLiteralConstructor))
         {
             return ToLBool(IsDefEqCore(Whnf(Inductive.StringLitToConstructor(Env, t)), s));
         }
@@ -1692,9 +1696,9 @@ public sealed class TypeChecker
         }
 
         // Proofs by reflection: a closed term against `Bool.true` is fully reduced.
-        if ((!t.HasFVar || _eagerReduce) && s.IsConstOf(BoolTrue))
+        if ((!t.HasFVar || _eagerReduce) && s is ConstExpr boolS && boolS.Name.Equals(BoolTrue))
         {
-            if (Whnf(t).IsConstOf(BoolTrue))
+            if (Whnf(t) is ConstExpr boolT && boolT.Name.Equals(BoolTrue) && IsDefEqLevels(boolT.Levels, boolS.Levels))
             {
                 Rules.Hit(Rule.DefEqReflect);
                 _trace?.Step(Rule.DefEqReflect, t, s);

@@ -117,6 +117,50 @@ public class HostileTests
         });
     }
 
+    /// <summary>
+    /// Sampled operations (`Nat.div` through `Nat.shiftRight`) are validated by evaluating sample inputs with
+    /// primitive shortcuts disabled. If shortcuts remain enabled during that check, a bogus definition satisfies the
+    /// samples using the kernel's own shortcut and licenses itself.
+    /// </summary>
+    [Theory]
+    [InlineData(Primitive.NatDiv, "div", 17, 5, 3)]
+    [InlineData(Primitive.NatMod, "mod", 17, 5, 2)]
+    [InlineData(Primitive.NatGcd, "gcd", 12, 18, 6)]
+    [InlineData(Primitive.NatLand, "land", 12, 10, 8)]
+    [InlineData(Primitive.NatLor, "lor", 12, 10, 14)]
+    [InlineData(Primitive.NatXor, "xor", 12, 10, 6)]
+    [InlineData(Primitive.NatShiftLeft, "shiftLeft", 1, 4, 16)]
+    [InlineData(Primitive.NatShiftRight, "shiftRight", 16, 4, 1)]
+    public void ASampledOperationCannotLicenseItselfThroughItsOwnSamples(
+        Primitive prim, string opName, int x, int y, int expectedShortcut)
+    {
+        const int bogusResult = 42;
+        Environment Build()
+        {
+            var env = new Environment();
+            AddRealNat(env);
+            Expr nat = Expr.Const(Name.Of("Nat"), []);
+            env.Add(new DefinitionDecl(Name.Of("Nat", opName), [], Expr.Arrow(nat, Expr.Arrow(nat, nat)),
+                Expr.Lam(Name.Of("a"), nat, Expr.Lam(Name.Of("b"), nat, Expr.NatLit(bogusResult))),
+                ReducibilityHints.Regular(1), DefinitionSafety.Safe));
+            return env;
+        }
+        Expr app = Expr.MkApp(Expr.Const(Name.Of("Nat", opName), []), Expr.NatLit(x), Expr.NatLit(y));
+
+        Environment guarded = Build();
+        Assert.False(guarded.PrimitiveOk(prim));
+        Assert.False(new TypeChecker(guarded).IsDefEq(app, Expr.NatLit(expectedShortcut)));
+        Assert.True(new TypeChecker(guarded).IsDefEq(app, Expr.NatLit(bogusResult)));
+
+        WithoutDefenses(() =>
+        {
+            Environment open = Build();
+            Assert.True(new TypeChecker(open).IsDefEq(app, Expr.NatLit(expectedShortcut)));
+            Assert.False(new TypeChecker(open).IsDefEq(app, Expr.NatLit(bogusResult)));
+            return 0;
+        });
+    }
+
     // ---------------------------------------------------------------- what a string literal expands through
 
     /// <summary>
@@ -159,6 +203,74 @@ public class HostileTests
         Environment hostile = Build(honest: false);
         Assert.False(hostile.PrimitiveOk(Primitive.StringLiteralType));
         Assert.Throws<KernelException>(() => hostile.Add(S()));
+    }
+
+    /// <summary>
+    /// String literal validation checks an expanded character list built with a numeric literal, and both `Nat`
+    /// and `String` must live in `Type 0` rather than `Prop`. Adding `String.ofList` later also switches the
+    /// constructor used for string expansion, so any prior validation result for `String.mk` must be invalidated.
+    /// </summary>
+    [Fact]
+    public void AStringLiteralStillNeedsARealNatAndType0()
+    {
+        void AddCharList(Environment env)
+        {
+            Expr nat = Expr.Const(Name.Of("Nat"), []);
+            Ax(env, Name.Of("Char"), Type0);
+            Expr ch = Expr.Const(Name.Of("Char"), []);
+            Ax(env, Name.Of("Char", "ofNat"), Expr.Arrow(nat, ch));
+            var u = Name.Of("u");
+            Expr typeU = Expr.Sort(Level.Succ(Level.Param(u)));
+            Ax(env, Name.Of("List"), Expr.Arrow(typeU, typeU), [u]);
+            Expr ListOf(int d) => Expr.App(Expr.Const(Name.Of("List"), [Level.Param(u)]), Expr.BVar(d));
+            Ax(env, Name.Of("List", "nil"), Expr.Pi(Name.Of("a"), typeU, ListOf(0)), [u]);
+            Ax(env, Name.Of("List", "cons"), Expr.Pi(Name.Of("a"), typeU,
+                Expr.Arrow(Expr.BVar(0), Expr.Arrow(ListOf(1), ListOf(2)))), [u]);
+        }
+
+        // Case 1: Nat is a Prop alias (False), so Char.ofNat 97 contains an invalid numeral.
+        var fakeNatEnv = new Environment();
+        fakeNatEnv.Add(new InductiveDecl([], 0, [new InductiveType(Name.Of("False"), Expr.Prop, [])], false));
+        fakeNatEnv.Add(new DefinitionDecl(Name.Of("Nat"), [], Expr.Prop, Expr.Const(Name.Of("False"), []),
+            ReducibilityHints.Regular(1), DefinitionSafety.Safe));
+        AddCharList(fakeNatEnv);
+        Expr listChar1 = Expr.App(Expr.Const(Name.Of("List"), [Level.Zero]), Expr.Const(Name.Of("Char"), []));
+        fakeNatEnv.Add(new InductiveDecl([], 0, [new InductiveType(Name.Of("String"), Type0,
+            [new Constructor(Name.Of("String", "mk"), Expr.Arrow(listChar1, Expr.Const(Name.Of("String"), [])))])], false));
+        Assert.False(fakeNatEnv.PrimitiveOk(Primitive.NatLiteralType));
+        Assert.False(fakeNatEnv.PrimitiveOk(Primitive.StringLiteralType));
+        Assert.Throws<KernelException>(() => new TypeChecker(fakeNatEnv).Check(Expr.StrLit("a")));
+
+        // Case 2: Nat has constructors zero/succ, but lives in Prop rather than Type 0.
+        var propNatEnv = new Environment();
+        Expr pNat = Expr.Const(Name.Of("Nat"), []);
+        propNatEnv.Add(new InductiveDecl([], 0, [new InductiveType(Name.Of("Nat"), Expr.Prop,
+            [new Constructor(Name.Of("Nat", "zero"), pNat),
+             new Constructor(Name.Of("Nat", "succ"), Expr.Arrow(pNat, pNat))])], false));
+        Assert.False(propNatEnv.PrimitiveOk(Primitive.NatLiteralType));
+        Assert.Throws<KernelException>(() => new TypeChecker(propNatEnv).Check(Expr.NatLit(3)));
+
+        // Case 3: String lives in Prop rather than Type 0.
+        var propStrEnv = new Environment();
+        AddRealNat(propStrEnv);
+        AddCharList(propStrEnv);
+        Expr listChar3 = Expr.App(Expr.Const(Name.Of("List"), [Level.Zero]), Expr.Const(Name.Of("Char"), []));
+        propStrEnv.Add(new InductiveDecl([], 0, [new InductiveType(Name.Of("String"), Expr.Prop,
+            [new Constructor(Name.Of("String", "mk"), Expr.Arrow(listChar3, Expr.Const(Name.Of("String"), [])))])], false));
+        Assert.False(propStrEnv.PrimitiveOk(Primitive.StringLiteralType));
+        Assert.Throws<KernelException>(() => new TypeChecker(propStrEnv).Check(Expr.StrLit("a")));
+
+        // Case 4: String.mk validates first, then a dishonest String.ofList is added later.
+        var lateOfListEnv = new Environment();
+        AddRealNat(lateOfListEnv);
+        AddCharList(lateOfListEnv);
+        Expr listChar4 = Expr.App(Expr.Const(Name.Of("List"), [Level.Zero]), Expr.Const(Name.Of("Char"), []));
+        lateOfListEnv.Add(new InductiveDecl([], 0, [new InductiveType(Name.Of("String"), Type0,
+            [new Constructor(Name.Of("String", "mk"), Expr.Arrow(listChar4, Expr.Const(Name.Of("String"), [])))])], false));
+        Assert.True(lateOfListEnv.PrimitiveOk(Primitive.StringLiteralType));
+        lateOfListEnv.Add(new AxiomDecl(Name.Of("String", "ofList"), [],
+            Expr.Arrow(Expr.Const(Name.Of("Nat"), []), Expr.Const(Name.Of("Nat"), [])), false));
+        Assert.False(lateOfListEnv.PrimitiveOk(Primitive.StringLiteralType));
     }
 
     // ---------------------------------------------------------------- quotients, which are built rather than read
@@ -319,6 +431,24 @@ public class HostileTests
             Assert.True(new TypeChecker(env).IsDefEq(beq01, Expr.Const(Name.Of("Bool", "false"), [])));
             return 0;
         });
+    }
+
+    /// <summary>
+    /// The reflection shortcut reduces a closed left-hand side against `Bool.true`, which must compare universe
+    /// levels if a hostile file declares a universe-polymorphic constant named `Bool.true`.
+    /// </summary>
+    [Fact]
+    public void BoolTrueReflectionChecksUniverseLevels()
+    {
+        var env = new Environment();
+        Name u = Name.Of("u");
+        Ax(env, Name.Of("Bool", "true"), Expr.Sort(Level.One), [u]);
+        Expr true0 = Expr.Const(Name.Of("Bool", "true"), [Level.Zero]);
+        Expr true1 = Expr.Const(Name.Of("Bool", "true"), [Level.One]);
+        env.Add(new DefinitionDecl(Name.Of("wrap"), [], Expr.Sort(Level.One),
+            true0, ReducibilityHints.Regular(1), DefinitionSafety.Safe));
+        Assert.False(new TypeChecker(env).IsDefEq(Expr.Const(Name.Of("wrap"), []), true1));
+        Assert.True(new TypeChecker(env).IsDefEq(Expr.Const(Name.Of("wrap"), []), true0));
     }
 
     // ---------------------------------------------------------------- an annotation that switches the checker's mode

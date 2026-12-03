@@ -286,8 +286,12 @@ public class SafetyTests
                 env.Add(new AxiomDecl(n, lps ?? [], ty, false));
             Ax(Name.Of("Char"), type0);
             Expr charE = Expr.Const(Name.Of("Char"), []);
-            Ax(Name.Of("Nat"), type0);
-            Ax(Name.Of("Char", "ofNat"), Expr.Arrow(Expr.Const(Name.Of("Nat"), []), charE));
+            Expr natE = Expr.Const(Name.Of("Nat"), []);
+            env.Add(new InductiveDecl([], 0,
+                [new InductiveType(Name.Of("Nat"), type0,
+                    [new Constructor(Name.Of("Nat", "zero"), natE),
+                     new Constructor(Name.Of("Nat", "succ"), Expr.Arrow(natE, natE))])], false));
+            Ax(Name.Of("Char", "ofNat"), Expr.Arrow(natE, charE));
             var u = Name.Of("u");
             // List.{u} : Type u -> Type u, which is Sort (u+1) -> Sort (u+1); at u := 0 that is Type -> Type.
             Expr typeU = Expr.Sort(Level.Succ(Level.Param(u)));

@@ -171,10 +171,18 @@ public static class Inductive
         }
         if (major.IsNatLit)
         {
+            if (!env.PrimitiveOk(Primitive.NatLiteralType))
+            {
+                return null;
+            }
             major = NatLitToConstructor(major);
         }
         else if (major.IsStrLit)
         {
+            if (!env.PrimitiveOk(Primitive.StringLiteralType))
+            {
+                return null;
+            }
             Rules.Hit(Rule.StringLitToCtor);
             Expr ctorForm = StringLitToConstructor(env, major);
             KernelTrace.Record(Rule.StringLitToCtor, major, ctorForm);

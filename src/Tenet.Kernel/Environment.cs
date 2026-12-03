@@ -171,6 +171,10 @@ public sealed class Environment
     public void AddCore(ConstantInfo info)
     {
         _constants[info.Name] = info;
+        if (info.Name.Equals(StringOfList))
+        {
+            Volatile.Write(ref _primitives[(int)Primitive.StringLiteralType], 0);
+        }
         lock (_order)
         {
             _order.Add(info);
@@ -284,6 +288,7 @@ public sealed class Environment
                 _order.Remove(c);
             }
         }
+        Array.Clear(_primitives);
     }
 
     /// <summary>

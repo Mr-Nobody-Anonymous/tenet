@@ -95,31 +95,17 @@ public static class Primitives
 
     private static bool CheckCore(Environment env, Primitive p)
     {
+        if (p == Primitive.NatLiteralType)
+        {
+            return CheckNatLiteralType(env);
+        }
         if (p == Primitive.StringLiteralType)
         {
             return CheckStringLiteralType(env);
         }
-        if (env.Find(Nat) is not InductiveInfo natInd)
+        if (!Ok(env, Primitive.NatLiteralType))
         {
             return false;
-        }
-        // Nat itself has to be the two-constructor type the literal representation assumes. This is what makes a
-        // numeric literal mean a number: without it, `3` is a term of whatever the environment happens to call
-        // Nat, and if that is a proposition then `3` is a proof of it.
-        if (natInd.NumParams != 0 || natInd.NumIndices != 0 || natInd.Ctors.Length != 2
-            || !natInd.Ctors[0].Equals(Name.Of("Nat", "zero")) || !natInd.Ctors[1].Equals(Name.Of("Nat", "succ")))
-        {
-            return false;
-        }
-        if (env.Find(Name.Of("Nat", "zero")) is not ConstructorInfo z || !z.Type.Equals(Expr.Const(Nat, []))
-            || env.Find(Name.Of("Nat", "succ")) is not ConstructorInfo sc
-            || !sc.Type.Equals(Expr.Arrow(Expr.Const(Nat, []), Expr.Const(Nat, []))))
-        {
-            return false;
-        }
-        if (p == Primitive.NatLiteralType)
-        {
-            return true;
         }
 
         Name name = NameOf(p);
@@ -221,6 +207,30 @@ public static class Primitives
         static Expr False() => Expr.Const(Name.Of("Bool", "false"), []);
     }
 
+    private static bool CheckNatLiteralType(Environment env)
+    {
+        if (env.Find(Nat) is not InductiveInfo natInd)
+        {
+            return false;
+        }
+        // Nat itself has to be the two-constructor Type 0 inductive the literal representation assumes. Without it,
+        // `3` is a term of whatever the environment happens to call Nat, including Prop or a proposition alias.
+        if (natInd.NumParams != 0 || natInd.NumIndices != 0 || natInd.LevelParams.Length != 0
+            || !natInd.Type.Equals(Expr.Sort(Level.One)) || natInd.Ctors.Length != 2
+            || !natInd.Ctors[0].Equals(Name.Of("Nat", "zero")) || !natInd.Ctors[1].Equals(Name.Of("Nat", "succ")))
+        {
+            return false;
+        }
+        if (env.Find(Name.Of("Nat", "zero")) is not ConstructorInfo z
+            || !z.Induct.Equals(Nat) || !z.Type.Equals(Expr.Const(Nat, []))
+            || env.Find(Name.Of("Nat", "succ")) is not ConstructorInfo sc
+            || !sc.Induct.Equals(Nat) || !sc.Type.Equals(Expr.Arrow(Expr.Const(Nat, []), Expr.Const(Nat, []))))
+        {
+            return false;
+        }
+        return true;
+    }
+
     /// <summary>
     /// A string literal is a term of the type named <c>String</c>, and it reduces through the constructor
     /// <see cref="Environment.StringLiteralConstructor"/> applied to a list of characters. Both have to be what
@@ -228,9 +238,14 @@ public static class Primitives
     /// </summary>
     private static bool CheckStringLiteralType(Environment env)
     {
+        if (!Ok(env, Primitive.NatLiteralType))
+        {
+            return false;
+        }
         Name str = Name.Of("String");
         if (env.Find(str) is not ConstantInfo sInfo || sInfo is not InductiveInfo ind
-            || ind.NumParams != 0 || ind.NumIndices != 0 || ind.LevelParams.Length != 0)
+            || ind.NumParams != 0 || ind.NumIndices != 0 || ind.LevelParams.Length != 0
+            || !SameType(env, ind.Type, Expr.Sort(Level.One)))
         {
             return false;
         }
@@ -241,7 +256,8 @@ public static class Primitives
             return false;
         }
         ConstantInfo? ctor = env.Find(env.StringLiteralConstructor);
-        if (ctor is null || ctor.LevelParams.Length != 0)
+        if (ctor is null || ctor.LevelParams.Length != 0
+            || (ctor is DefinitionInfo cd && cd.Safety != DefinitionSafety.Safe))
         {
             return false;
         }
