@@ -131,7 +131,7 @@ public static class Primitives
 
         bool toBool = p is Primitive.NatBeq or Primitive.NatBle;
         Expr result = toBool ? Expr.Const(Bool, []) : nat;
-        if (toBool && env.Find(Bool) is null)
+        if (toBool && !CheckBoolType(env))
         {
             return false;
         }
@@ -146,6 +146,10 @@ public static class Primitives
         // The equations run with the shortcut off, so a primitive cannot license itself. They are stated over
         // free variables, which no shortcut can fire on anyway, but the flag makes that independent of that fact.
         var tc = new TypeChecker(env) { SkipPrimitives = true };
+        if (toBool && tc.IsDefEq(True(), False()))
+        {
+            return false;
+        }
         Expr f = Expr.Const(name, []);
         Expr x = tc.Lctx.MkLocalDecl(Name.Of("x"), nat);
         Expr y = tc.Lctx.MkLocalDecl(Name.Of("y"), nat);
@@ -205,6 +209,17 @@ public static class Primitives
 
         static Expr True() => Expr.Const(Name.Of("Bool", "true"), []);
         static Expr False() => Expr.Const(Name.Of("Bool", "false"), []);
+    }
+
+    private static bool CheckBoolType(Environment env)
+    {
+        static bool SafeConstant(ConstantInfo? c) =>
+            c is not null && c.LevelParams.Length == 0 && !c.IsUnsafe
+            && (c is not DefinitionInfo d || d.Safety == DefinitionSafety.Safe);
+
+        return SafeConstant(env.Find(Bool))
+            && SafeConstant(env.Find(Name.Of("Bool", "true")))
+            && SafeConstant(env.Find(Name.Of("Bool", "false")));
     }
 
     private static bool CheckNatLiteralType(Environment env)

@@ -394,6 +394,28 @@ public class HostileTests
         Assert.True(ParamIsWrapped(hostile));
     }
 
+    [Fact]
+    public void CollapsingBoolTrueAndFalseDisablesPredicateShortcut()
+    {
+        var env = new Environment();
+        AddRealNat(env);
+        Ax(env, Name.Of("Bool"), Type0);
+        Expr boolE = Expr.Const(Name.Of("Bool"), []);
+        Ax(env, Name.Of("Bool", "mk"), boolE);
+        Expr mk = Expr.Const(Name.Of("Bool", "mk"), []);
+        env.Add(new DefinitionDecl(Name.Of("Bool", "true"), [], boolE, mk,
+            ReducibilityHints.Regular(1), DefinitionSafety.Safe));
+        env.Add(new DefinitionDecl(Name.Of("Bool", "false"), [], boolE, mk,
+            ReducibilityHints.Regular(1), DefinitionSafety.Safe));
+
+        Expr nat = Expr.Const(Name.Of("Nat"), []);
+        env.Add(new DefinitionDecl(Name.Of("Nat", "beq"), [], Expr.Arrow(nat, Expr.Arrow(nat, boolE)),
+            Expr.Lam(Name.Of("a"), nat, Expr.Lam(Name.Of("b"), nat, Expr.Const(Name.Of("Bool", "true"), []))),
+            ReducibilityHints.Regular(1), DefinitionSafety.Safe));
+
+        Assert.False(env.PrimitiveOk(Primitive.NatBeq));
+    }
+
     // ---------------------------------------------------------------- what a comparison returns
 
     /// <summary>
